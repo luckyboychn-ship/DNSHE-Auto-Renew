@@ -16,6 +16,11 @@ concurrency:
   group: dnshe-renew
   cancel-in-progress: false
 
+# 只给必要权限：读代码 + 调用 Actions enable API（用于互相救活 schedule）
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   renew:
     runs-on: ubuntu-latest
@@ -48,3 +53,17 @@ jobs:
           DNSHE_TZ_OFFSET: ${{ vars.DNSHE_TZ_OFFSET }}
           DNSHE_API_BASE_URL: ${{ vars.DNSHE_API_BASE_URL }}
         run: python renew_domains.py
+
+      # 兜底：即使本工作流被 GitHub 自动禁用，keep-alive 会把它 enable 回来；
+      # 反过来本工作流每月跑一次时也把 keep-alive 救活，形成互相保活的闭环。
+      - name: Keep schedules alive
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in renew.yml keep-alive.yml; do
+            echo "-> enable $wf"
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable" > /dev/null \
+              && echo "ok: $wf" \
+              || echo "warn: enable $wf failed"
+          done
